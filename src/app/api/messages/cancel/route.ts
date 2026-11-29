@@ -8,7 +8,7 @@ import { convex } from "@/lib/convex-client";
 import { api } from "../../../../../convex/_generated/api";
 import { Id } from "../../../../../convex/_generated/dataModel";
 
-const requestSchema = z.object({
+export const requestSchema = z.object({
   projectId: z.string(),
 });
 
@@ -28,6 +28,26 @@ export async function POST(request: Request) {
     return NextResponse.json(
       { error: "Internal key not configured" },
       { status: 500 }
+    );
+  }
+
+  // Authorize: verify project exists and is owned by authenticated user
+  const project = await convex.query(api.system.getProjectById, {
+    internalKey,
+    projectId: projectId as Id<"projects">,
+  });
+
+  if (!project) {
+    return NextResponse.json(
+      { error: "Project not found" },
+      { status: 404 }
+    );
+  }
+
+  if (project.ownerId !== userId) {
+    return NextResponse.json(
+      { error: "Unauthorized" },
+      { status: 403 }
     );
   }
 
@@ -56,6 +76,15 @@ export async function POST(request: Request) {
         internalKey,
         messageId: msg._id,
         status: "cancelled",
+      });
+
+      await convex.mutation(api.system.recordExecutionEnd, {
+        internalKey,
+        conversationId: msg.conversationId,
+        messageId: msg._id,
+        executionId: `exec-${msg._id}`,
+        status: "cancelled",
+        summary: "Request cancelled by user",
       });
 
       return msg._id;

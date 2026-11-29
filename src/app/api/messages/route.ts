@@ -8,9 +8,9 @@ import { convex } from "@/lib/convex-client";
 import { api } from "../../../../convex/_generated/api";
 import { Id } from "../../../../convex/_generated/dataModel";
 
-const requestSchema = z.object({
+export const requestSchema = z.object({
   conversationId: z.string(),
-  message: z.string(),
+  message: z.string().trim().min(1, "Message cannot be empty"),
 });
 
 export async function POST(request: Request) {
@@ -30,7 +30,16 @@ export async function POST(request: Request) {
   }
 
   const body = await request.json();
-  const { conversationId, message } = requestSchema.parse(body);
+  const parsedBody = requestSchema.safeParse(body);
+
+  if (!parsedBody.success) {
+    return NextResponse.json(
+      { error: "Invalid request body" },
+      { status: 400 },
+    );
+  }
+
+  const { conversationId, message } = parsedBody.data;
 
   const conversation = await convex.query(api.system.getConversationById, {
     internalKey,
@@ -45,6 +54,25 @@ export async function POST(request: Request) {
   }
 
   const projectId = conversation.projectId;
+
+  const project = await convex.query(api.system.getProjectById, {
+    internalKey,
+    projectId,
+  });
+
+  if (!project) {
+    return NextResponse.json(
+      { error: "Project not found" },
+      { status: 404 },
+    );
+  }
+
+  if (project.ownerId !== userId) {
+    return NextResponse.json(
+      { error: "Unauthorized" },
+      { status: 403 },
+    );
+  }
 
   const processingMessages = await convex.query(
     api.system.getProcessingMessages,
@@ -68,6 +96,15 @@ export async function POST(request: Request) {
           internalKey,
           messageId: msg._id,
           status: "cancelled",
+        });
+
+        await convex.mutation(api.system.recordExecutionEnd, {
+          internalKey,
+          conversationId: msg.conversationId,
+          messageId: msg._id,
+          executionId: `exec-${msg._id}`,
+          status: "cancelled",
+          summary: "Request cancelled by user",
         });
       }),
     );
